@@ -8258,6 +8258,73 @@
     // Fallback: derive Action Plan commitments straight from answers + form config
     // when a participant has no precomputed extractedPlans (e.g. imported before
     // that field existed, or the training's actionPlanFormConfig was set later).
+    // Pecah butir rencana aksi jika ada tanda pemisah (newline, titik koma, strip, bullet, penomoran, atau koma)
+    function splitIntoActionPlanItems(raw) {
+      if (!raw || typeof raw !== 'string') return [];
+      const str = raw.trim();
+      if (!str || str === '-' || str === '—' || str.toLowerCase() === 'null') return [];
+
+      let items = [];
+
+      // Priority 1: Newlines
+      if (str.includes('\n')) {
+        items = str.split(/\r?\n+/);
+      }
+      // Priority 2: Semicolons
+      else if (/;\s*/.test(str)) {
+        items = str.split(/;\s*/);
+      }
+      // Priority 3: Dashes / bullets / numbering (e.g. "1. ... 2. ...", "- A - B", "• A • B")
+      else if (/(?:^|\s)(?:[\-\•\*]|\d+[\.\)]|\(\d+\))\s+/.test(str)) {
+        items = str.split(/(?:^|\s+)(?:[\-\•\*]|\d+[\.\)]|\(\d+\))\s+/);
+      }
+      // Priority 4: Commas (not between digits like 1,000 or 1,5)
+      else if (/(?<!\d),(?!\d)/.test(str)) {
+        items = str.split(/(?<!\d),(?!\d)\s*/);
+      }
+      else {
+        items = [str];
+      }
+
+      // Clean each item
+      const cleaned = [];
+      items.forEach(it => {
+        let s = it.trim();
+        // remove leading numbering or bullet prefixes
+        s = s.replace(/^(?:\(?\d+[\.\)]|\d+\s*[\-\•\*]|[\-\•\*])\s*/, '');
+        // remove leading/trailing punctuation
+        s = s.replace(/^[,;:\-\s]+/, '').replace(/[,;:\s]+$/, '');
+        if (s.length > 2 && s.toLowerCase() !== 'null' && s !== '-' && s !== '—') {
+          s = s.charAt(0).toUpperCase() + s.slice(1);
+          cleaned.push(s);
+        }
+      });
+
+      return cleaned.length > 0 ? cleaned : [str];
+    }
+
+    // Format tampilan sel action plan: jika ada pemisah / multiple items, jadikan list angka (1, 2, 3 dst)
+    function formatApCellContent(raw) {
+      if (!raw || typeof raw !== 'string') return '-';
+      const str = raw.trim();
+      if (!str || str === '-' || str === '—' || str.toLowerCase() === 'null') return '-';
+
+      const items = splitIntoActionPlanItems(str);
+      if (!items || items.length === 0) return '-';
+
+      if (items.length > 1) {
+        return `<ol style="margin:0; padding-left:18px; font-size:12.5px; color:var(--mdi-ink); line-height:1.45;">${items.map(it => `<li style="margin-bottom:3px;">${esc(it)}</li>`).join('')}</ol>`;
+      }
+
+      // If only 1 item: check if originally had a bullet/number prefix like "- item" or "1. item"
+      const hasPrefix = /^(?:[\-\•\*]|\d+[\.\)]|\(\d+\))\s+/.test(str);
+      if (hasPrefix) {
+        return `<ol style="margin:0; padding-left:18px; font-size:12.5px; color:var(--mdi-ink); line-height:1.45;"><li style="margin-bottom:3px;">${esc(items[0])}</li></ol>`;
+      }
+
+      return `<span>${esc(items[0])}</span>`;
+    }
+
     function deriveApPlansFromAnswers(answers, formConfig) {
       if (!answers || !formConfig || !Array.isArray(formConfig.fields)) return [];
       const plans = [];
@@ -8280,7 +8347,7 @@
         if (f.id.startsWith("q_action") || f.id.startsWith("q_custom_")) {
           const ans = answers[f.id];
           if (ans && String(ans).trim() !== "" && ans !== "-" && ans !== "—") {
-            let splitted = String(ans).split(/\n|;|\d+[\.\\)]\s*|\-\s+/).map(s => s ? s.trim().replace(/^[\-\•\*]\s*/, '') : '').filter(s => s.length > 2 && s.toLowerCase() !== "null");
+                        let splitted = splitIntoActionPlanItems(String(ans));
             if (splitted.length > 0) plans.push(...splitted);
             else plans.push(ans);
           }
@@ -10644,24 +10711,28 @@
               let commitmentCellsHtml, detailBlocksHtml;
               if (apUseDynamicCols) {
                 commitmentCellsHtml = apCommitmentFields.map(f => {
-                  const val = (p.answers && p.answers[f.id] && String(p.answers[f.id]).trim() && p.answers[f.id] !== "—") ? esc(p.answers[f.id]) : "-";
-                  return `<td><div style="font-size:13px; color:var(--mdi-ink); line-height:1.4;">${val}</div></td>`;
+                  const rawVal = (p.answers && p.answers[f.id] != null) ? String(p.answers[f.id]).trim() : "";
+                  const cellHtml = formatApCellContent(rawVal);
+                  return `<td><div style="font-size:12.5px; color:var(--mdi-ink); line-height:1.45;">${cellHtml}</div></td>`;
                 }).join("");
                 detailBlocksHtml = apCommitmentFields.map(f => {
-                  const val = (p.answers && p.answers[f.id] && String(p.answers[f.id]).trim() && p.answers[f.id] !== "—") ? esc(p.answers[f.id]) : `<span style="color:var(--mdi-muted); font-style: italic;">${t("ap.none")}</span>`;
+                  const rawVal = (p.answers && p.answers[f.id] != null) ? String(p.answers[f.id]).trim() : "";
+                  const blockHtml = rawVal && rawVal !== "—" ? formatApCellContent(rawVal) : `<span style="color:var(--mdi-muted); font-style: italic;">${t("ap.none")}</span>`;
                   return `
                 <div>
                   <div style="font-size:10px; font-weight:800; color:var(--mdi-muted); text-transform:uppercase; letter-spacing:1px; margin-bottom:12px;">${esc(f.label)}</div>
-                  <div style="font-size:13px; color:var(--mdi-ink); line-height:1.5; white-space:pre-wrap;">${val}</div>
+                  <div style="font-size:13px; color:var(--mdi-ink); line-height:1.5;">${blockHtml}</div>
                 </div>`;
                 }).join("");
               } else {
-                const firstPlan = p.plans.length > 0 ? esc(p.plans[0]) : "-";
-                const moreText = p.plans.length > 1 ? `<div style="font-size:11px; color:var(--mdi-orange); margin-top:4px;">${tf("ap.moreActions", { n: p.plans.length - 1 })}</div>` : "";
+                const cellHtml = p.plans.length > 0
+                  ? (p.plans.length === 1
+                      ? `<span>${esc(p.plans[0])}</span>`
+                      : `<ol style="margin:0; padding-left:18px; font-size:12.5px; color:var(--mdi-ink); line-height:1.45;">${p.plans.map(pl => `<li style="margin-bottom:3px;">${esc(pl)}</li>`).join("")}</ol>`)
+                  : "-";
                 commitmentCellsHtml = `
               <td>
-                <div style="font-size:13px; color:var(--mdi-ink); line-height:1.4;">${firstPlan}</div>
-                ${moreText}
+                <div style="font-size:12.5px; color:var(--mdi-ink); line-height:1.45;">${cellHtml}</div>
               </td>`;
                 detailBlocksHtml = `
               <div>

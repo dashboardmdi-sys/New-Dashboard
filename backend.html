@@ -3689,6 +3689,40 @@ function saveApParticipants(participants) {
   try { localStorage.setItem(`mdi_participants_${fId}`, JSON.stringify(participants)); } catch(e){}
 }
 
+// Pecah butir rencana aksi jika ada tanda pemisah (newline, titik koma, strip, bullet, penomoran, atau koma)
+function splitIntoActionPlanItems(raw) {
+  if (!raw || typeof raw !== 'string') return [];
+  const str = raw.trim();
+  if (!str || str === '-' || str === '—' || str.toLowerCase() === 'null') return [];
+
+  let items = [];
+
+  if (str.includes('\n')) {
+    items = str.split(/\r?\n+/);
+  } else if (/;\s*/.test(str)) {
+    items = str.split(/;\s*/);
+  } else if (/(?:^|\s)(?:[\-\•\*]|\d+[\.\)]|\(\d+\))\s+/.test(str)) {
+    items = str.split(/(?:^|\s+)(?:[\-\•\*]|\d+[\.\)]|\(\d+\))\s+/);
+  } else if (/(?<!\d),(?!\d)/.test(str)) {
+    items = str.split(/(?<!\d),(?!\d)\s*/);
+  } else {
+    items = [str];
+  }
+
+  const cleaned = [];
+  items.forEach(it => {
+    let s = it.trim();
+    s = s.replace(/^(?:\(?\d+[\.\)]|\d+\s*[\-\•\*]|[\-\•\*])\s*/, '');
+    s = s.replace(/^[,;:\-\s]+/, '').replace(/[,;:\s]+$/, '');
+    if (s.length > 2 && s.toLowerCase() !== 'null' && s !== '-' && s !== '—') {
+      s = s.charAt(0).toUpperCase() + s.slice(1);
+      cleaned.push(s);
+    }
+  });
+
+  return cleaned.length > 0 ? cleaned : [str];
+}
+
 function getApActionPlans(participant, config) {
   const cfg = config || getApFormConfig();
   const plans = [];
@@ -3727,7 +3761,7 @@ function getApActionPlans(participant, config) {
     if (f.id.startsWith("q_action") || f.id.startsWith("q_custom_")) {
       const ans = participant.answers[f.id];
       if (ans && String(ans).trim() !== "" && ans !== "-" && ans !== "—") {
-        let splitted = String(ans).split(/\n|;|\d+[\.\\)]\s*|\-\s+/).map(s => s ? s.trim().replace(/^[\-\•\*]\s*/, '') : '').filter(s => s.length > 2 && s.toLowerCase() !== "null");
+                let splitted = splitIntoActionPlanItems(String(ans));
         if (splitted.length > 0) plans.push(...splitted);
         else plans.push(ans);
       }
