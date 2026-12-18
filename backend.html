@@ -5827,24 +5827,24 @@ function generateMdiPdfReportBackend(cfg) {
 
       <!-- Mindset -->
       <div style="margin-bottom:12px;">
-        <div style="font-weight:700; font-size:12px; color:#0f172a; margin-bottom:4px;">Mindset</div>
-        <ul style="margin:0; padding-left:18px; font-size:11px; line-height:1.65; color:#1e293b; text-align:justify;">
+        <div style="font-weight:700; font-size:12.5px; color:#0f172a; margin-bottom:4px;">Mindset</div>
+        <ul style="margin:0; padding-left:18px; font-size:12px; line-height:1.55; color:#1e293b; text-align:justify;">
           <li style="margin-bottom:3px;">${escHtml(mTxt)}</li>
         </ul>
       </div>
 
       <!-- Attitude & Skill -->
       <div style="margin-bottom:12px;">
-        <div style="font-weight:700; font-size:12px; color:#0f172a; margin-bottom:4px;">Attitude &amp; Skill</div>
-        <ul style="margin:0; padding-left:18px; font-size:11px; line-height:1.65; color:#1e293b; text-align:justify;">
+        <div style="font-weight:700; font-size:12.5px; color:#0f172a; margin-bottom:4px;">Attitude &amp; Skill</div>
+        <ul style="margin:0; padding-left:18px; font-size:12px; line-height:1.55; color:#1e293b; text-align:justify;">
           <li style="margin-bottom:3px;">${escHtml(aTxt)}</li>
         </ul>
       </div>
 
       <!-- Application -->
       <div style="margin-bottom:4px;">
-        <div style="font-weight:700; font-size:12px; color:#0f172a; margin-bottom:4px;">Application</div>
-        <ul style="margin:0; padding-left:18px; font-size:11px; line-height:1.65; color:#1e293b; text-align:justify;">
+        <div style="font-weight:700; font-size:12.5px; color:#0f172a; margin-bottom:4px;">Application</div>
+        <ul style="margin:0; padding-left:18px; font-size:12px; line-height:1.55; color:#1e293b; text-align:justify;">
           ${appItems.map(item => `<li style="margin-bottom:3px;">${escHtml(item)}</li>`).join('')}
         </ul>
       </div>
@@ -5855,8 +5855,8 @@ function generateMdiPdfReportBackend(cfg) {
       <div style="font-size:13px; font-weight:800; color:#0f172a; text-transform:uppercase; letter-spacing:0.5px; border-bottom:2.5px solid #f59e0b; padding-bottom:4px; margin-bottom:14px; display:inline-block;">
         METODE BELAJAR &ndash; MENGAJAR
       </div>
-      <div style="font-size:11px; color:#d97706; font-weight:600; margin-bottom:8px;">Metode belajar-mengajar yang digunakan adalah:</div>
-      <ul style="margin:0; padding-left:18px; font-size:11px; line-height:1.75; color:#1e293b;">
+      <div style="font-size:12px; color:#d97706; font-weight:600; margin-bottom:8px;">Metode belajar-mengajar yang digunakan adalah:</div>
+      <ul style="margin:0; padding-left:18px; font-size:12px; line-height:1.65; color:#1e293b;">
         ${methItems.map(m => `<li style="margin-bottom:2px;">${escHtml(m)}</li>`).join('')}
       </ul>
     </div>
@@ -5881,20 +5881,51 @@ function generateMdiPdfReportBackend(cfg) {
       <td class="tc">${p.pct != null ? p.pct+'%' : 'N/A'}</td>
     </tr>`).join('');
 
-  // Smart pagination: <= 24 participants fit comfortably on 1 single page with Rata-Rata and Summary Card.
-  // For > 24 participants, split evenly across balanced pages so no page has orphan rows.
-  function chunkPrePost(arr) {
-    if (arr.length <= 24) return [arr];
-    const numPages = Math.ceil(arr.length / 24);
-    const perPage = Math.ceil(arr.length / numPages);
+  // Smart A4 greedy pagination (Arial 12px):
+  // Mengisi halaman penuh secara wajar (~28 baris) tanpa menyisakan setengah halaman kosong,
+  // serta memastikan halaman terakhir tetap muat baris Rata-Rata + Summary Card (maks ~25 baris).
+  function chunkPrePost(arr, opts = {}) {
+    if (!Array.isArray(arr) || arr.length === 0) return [arr || []];
+    const allowLastFooter = opts.allowLastFooter !== false;
+    const nameColLimit = opts.nameColLimit || 34;
+    const rowWeight = (p) => (String((p && p.name) || '').length > nameColLimit ? 1.65 : 1);
+    const MAX_FULL = 28;
+    const MAX_WITH_FTR = allowLastFooter ? 25 : 28;
+
+    const totalW = arr.reduce((s, p) => s + rowWeight(p), 0);
+    if (totalW <= MAX_WITH_FTR) return [arr];
+
     const chunks = [];
-    for (let i = 0; i < arr.length; i += perPage) {
-      chunks.push(arr.slice(i, i + perPage));
+    let idx = 0;
+    while (idx < arr.length) {
+      let remW = 0;
+      for (let j = idx; j < arr.length; j++) remW += rowWeight(arr[j]);
+
+      if (remW <= MAX_WITH_FTR) {
+        chunks.push(arr.slice(idx));
+        break;
+      }
+
+      let limit = MAX_FULL;
+      if (allowLastFooter && remW > MAX_WITH_FTR && remW <= MAX_FULL + 3) {
+        limit = Math.max(18, remW - 4);
+      }
+
+      let acc = 0;
+      const chunk = [];
+      while (idx < arr.length) {
+        const w = rowWeight(arr[idx]);
+        if (chunk.length > 0 && acc + w > limit) break;
+        chunk.push(arr[idx]);
+        acc += w;
+        idx++;
+      }
+      chunks.push(chunk);
     }
     return chunks;
   }
 
-  const prePostChunks = chunkPrePost(participants);
+  const prePostChunks = chunkPrePost(participants, { allowLastFooter: true, nameColLimit: 34 });
   const prePostPagesHtml = prePostChunks.map((chunk, pIdx) => {
     const isFirst = pIdx === 0;
     const isLast = pIdx === prePostChunks.length - 1;
@@ -5904,18 +5935,18 @@ function generateMdiPdfReportBackend(cfg) {
 
     const avgRowHtml = isLast ? `
       <tr style="background:#fef3c7; font-weight:800;">
-        <td colspan="2" class="tc fb" style="font-size:11px;">Rata-Rata</td>
-        <td class="tc fb" style="font-size:11px;">${avgPre}</td>
-        <td class="tc fb" style="font-size:11px;">${avgPost}</td>
-        <td class="tc fb" style="font-size:11px;">${avgPct}%</td>
+        <td colspan="2" class="tc fb" style="font-size:12px;">Rata-Rata</td>
+        <td class="tc fb" style="font-size:12px;">${avgPre}</td>
+        <td class="tc fb" style="font-size:12px;">${avgPost}</td>
+        <td class="tc fb" style="font-size:12px;">${avgPct}%</td>
       </tr>` : '';
 
     const acardHtml = isLast ? `
-      <div class="acard" style="padding:10px 14px; margin-top:8px; font-size:9.5px; line-height:1.45;">
-        <ul style="margin-left:14px;">
-          <li style="margin-bottom:3px;"><i>Rentang nilai: <b>80 &lt; N ≤ 100 Sangat Baik</b> · <b>60 &lt; N ≤ 80 Baik</b> · <b>40 &lt; N ≤ 60 Cukup</b> · <b>20 &lt; N ≤ 40 Kurang</b> · <b>N ≤ 20 Sangat Kurang</b></i></li>
-          <li style="margin-bottom:3px;">Berdasarkan penilaian terhadap <b>${participants.length} peserta</b>, rata-rata pre-test <b>${avgPre}</b> (kategori <b>${avgPre >= 60 ? 'Baik' : 'Cukup'}</b>).</li>
-          <li style="margin-bottom:3px;">Setelah pelatihan, rata-rata post-test <b>meningkat menjadi ${avgPost}</b> (kategori <b>${avgPost >= 80 ? 'Sangat Baik' : 'Baik'}</b>), mengindikasikan efektivitas pelatihan yang signifikan.</li>
+      <div class="acard" style="padding:10px 14px; margin-top:8px; font-size:12px; line-height:1.42;">
+        <ul style="margin-left:16px;">
+          <li style="margin-bottom:2px;"><i>Rentang nilai: <b>80 &lt; N ≤ 100 Sangat Baik</b> · <b>60 &lt; N ≤ 80 Baik</b> · <b>40 &lt; N ≤ 60 Cukup</b> · <b>20 &lt; N ≤ 40 Kurang</b> · <b>N ≤ 20 Sangat Kurang</b></i></li>
+          <li style="margin-bottom:2px;">Berdasarkan penilaian terhadap <b>${participants.length} peserta</b>, rata-rata pre-test <b>${avgPre}</b> (kategori <b>${avgPre >= 60 ? 'Baik' : 'Cukup'}</b>).</li>
+          <li style="margin-bottom:2px;">Setelah pelatihan, rata-rata post-test <b>meningkat menjadi ${avgPost}</b> (kategori <b>${avgPost >= 80 ? 'Sangat Baik' : 'Baik'}</b>), mengindikasikan efektivitas pelatihan yang signifikan.</li>
           <li>Rata-rata peningkatan pemahaman peserta mencapai <b>${avgPct}%</b>, menegaskan dampak positif pelatihan secara menyeluruh.</li>
         </ul>
       </div>` : '';
@@ -5980,7 +6011,7 @@ function generateMdiPdfReportBackend(cfg) {
       <tr>
         <td class="tc">${p.no}</td>
         <td>${escHtml(p.name)}</td>
-        <td class="tc fb" style="font-size:11.5px;color:#0f172a;">${highScoreNum}</td>
+        <td class="tc fb" style="font-size:12px;color:#0f172a;">${highScoreNum}</td>
         <td class="tc">${p.s1 != null ? p.s1 : '-'}</td>
         <td class="tc">${p.s2 != null ? p.s2 : '-'}</td>
         <td class="tc">${p.s3 != null ? p.s3 : '-'}</td>
@@ -6060,7 +6091,7 @@ function generateMdiPdfReportBackend(cfg) {
       ? `Gaya Interpersonal peserta didominasi oleh <b>${dominantLabel}</b> dengan ${dominantCount} peserta. Ini mencerminkan kecenderungan peserta dalam berinteraksi dan berkolaborasi secara profesional di lingkungan kerja.`
       : `Gaya Wewenang <b>${dominantLabel}</b> mendominasi dengan ${dominantCount} peserta. Sebagian besar peserta cenderung menggunakan pendekatan yang sesuai gaya dominan tersebut dalam mempengaruhi serta memimpin orang lain.`;
 
-    const analisisChunks = chunkPrePost(aParticipants);
+    const analisisChunks = chunkPrePost(aParticipants, { allowLastFooter: false, nameColLimit: 24 });
     const tablePagesHtml = analisisChunks.map((chunk, aIdx) => {
       const isFirst = aIdx === 0;
       const pageTitle = isFirst ? analisisTitle : `${analisisTitle} (LANJUTAN - HAL. ${aIdx + 1})`;
@@ -6215,7 +6246,7 @@ function generateMdiPdfReportBackend(cfg) {
         </div>`;
 
       // Single page threshold: if all content is <= 2800 chars or only 1 block, fit on 1 page
-      if (totalChars <= 2800 || blocks.length <= 1) {
+      if (totalChars <= 2400 || blocks.length <= 1) {
         const allHtml = blocks.map(s => s.html).join('');
 
         return `
@@ -6231,7 +6262,7 @@ function generateMdiPdfReportBackend(cfg) {
     <div style="border:2.5px solid #f59e0b; border-radius:14px; padding:14px 18px; position:relative; background:#fff; box-sizing:border-box;">
       ${profileHeaderHtml}
 
-      <div style="font-size:10.8px; line-height:1.52; color:#1e293b;">
+      <div style="font-size:12px; line-height:1.5; color:#1e293b;">
         ${allHtml}
       </div>
 
@@ -6247,7 +6278,7 @@ function generateMdiPdfReportBackend(cfg) {
       const page1Blocks = [];
       const page2Blocks = [];
       let accChars = 0;
-      const p1Cap = 2600;
+      const p1Cap = 2200;
 
       blocks.forEach((b, idx) => {
         // Penuhi halaman 1 hingga batas kapasitas optimal (~1950 chars), sisakan minimal 1 blok untuk halaman 2
@@ -6275,7 +6306,7 @@ function generateMdiPdfReportBackend(cfg) {
     <div style="border:3px solid #f59e0b; border-radius:18px; padding:18px 22px; position:relative; background:#fff; box-sizing:border-box;">
       ${profileHeaderHtml}
 
-      <div style="font-size:11.5px; line-height:1.55; color:#1e293b;">
+      <div style="font-size:12px; line-height:1.5; color:#1e293b;">
         ${p1Html}
       </div>
     </div>
@@ -6298,7 +6329,7 @@ function generateMdiPdfReportBackend(cfg) {
         Lanjutan Ulasan Fasilitator — ${escHtml(tr.name || 'Fasilitator')}
       </div>
 
-      <div style="font-size:11.5px; line-height:1.55; color:#1e293b;">
+      <div style="font-size:12px; line-height:1.5; color:#1e293b;">
         ${p2Html}
       </div>
 
@@ -6507,42 +6538,46 @@ function generateMdiPdfReportBackend(cfg) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Laporan Training - ${escHtml(clientName)}</title>
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap');
 @page{size:A4 portrait;margin:0}
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:'Plus Jakarta Sans',Arial,sans-serif;background:#f8fafc;color:#1e293b;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+html,body{font-family:Arial,Helvetica,sans-serif;font-size:12px;background:#f8fafc;color:#1e293b;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .print-bar{position:fixed;top:0;left:0;right:0;background:#0f172a;color:#fff;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;z-index:99999;box-shadow:0 4px 12px rgba(0,0,0,0.25)}
 .print-btn{background:#d93025;color:#fff;border:none;padding:8px 18px;border-radius:6px;font-weight:700;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .print-btn:hover{background:#b91c1c}
-.page{width:210mm;height:297mm;padding:14mm 15mm 22mm;position:relative;page-break-after:always;background:#fff;display:flex;flex-direction:column;overflow:hidden;margin:60px auto 20px;box-shadow:0 4px 20px rgba(0,0,0,.08);box-sizing:border-box}
-@media print{.print-bar{display:none!important}body{background:#fff}.page{box-shadow:none;margin:0;page-break-after:always}}
-.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;padding-bottom:12px;border-bottom:2.5px solid #fde68a}
-.hdr img{height:46px;object-fit:contain}
-.ftr{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(90deg,#f59e0b,#fbbf24);padding:9px 22px;color:#0f172a;font-size:11px;font-weight:800}
-.ftr .a{font-weight:500;font-size:10px;opacity:.88;margin-top:2px}
-.cv-title{text-align:center;margin:12px 0 26px}
+.page{width:210mm;height:294.5mm;padding:13mm 15mm 20mm;position:relative;background:#fff;display:block;overflow:hidden;margin:60px auto 20px;box-shadow:0 4px 20px rgba(0,0,0,.08);box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}
+@media print{
+  .print-bar{display:none!important}
+  html,body{width:210mm!important;margin:0!important;padding:0!important;background:#fff!important}
+  .page{width:210mm!important;height:294.5mm!important;min-height:0!important;max-height:294.5mm!important;box-shadow:none!important;margin:0!important;display:block!important;overflow:hidden!important;break-inside:avoid!important;page-break-inside:avoid!important;break-after:page!important;page-break-after:always!important}
+  .page:last-of-type{break-after:auto!important;page-break-after:auto!important}
+}
+.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;padding-bottom:10px;border-bottom:2.5px solid #fde68a}
+.hdr img{height:44px;object-fit:contain}
+.ftr{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(90deg,#f59e0b,#fbbf24);padding:8px 15mm;color:#0f172a;font-size:11px;font-weight:800;break-inside:avoid;page-break-inside:avoid}
+.ftr .a{font-weight:500;font-size:10px;opacity:.9;margin-top:2px}
+.cv-title{text-align:center;margin:10px 0 22px}
 .cv-title h3{font-size:16px;font-weight:800;color:#0f172a}
-.cv-title h1{font-size:22px;font-weight:800;color:#0f172a;margin:6px 0}
+.cv-title h1{font-size:21px;font-weight:800;color:#0f172a;margin:6px 0}
 .cv-title p{font-size:13px;font-weight:700;color:#475569}
-.mgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:28px}
-.circle{width:104px;height:104px;border-radius:50%;border:11px solid #f59e0b;display:flex;align-items:center;justify-content:center;margin:0 auto 12px;font-size:22px;font-weight:800;color:#0f172a;background:#fff}
-.mlbl{border:2.5px solid #f59e0b;border-radius:14px;padding:12px 10px;font-size:11.5px;font-weight:600;line-height:1.45;color:#0f172a;min-height:92px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center!important;text-align-last:center!important;word-spacing:normal!important;letter-spacing:normal!important;white-space:normal!important;background:#fff;box-sizing:border-box}
+.mgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px}
+.circle{width:100px;height:100px;border-radius:50%;border:10px solid #f59e0b;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;font-size:22px;font-weight:800;color:#0f172a;background:#fff}
+.mlbl{border:2.5px solid #f59e0b;border-radius:14px;padding:10px 8px;font-size:12px;font-weight:600;line-height:1.4;color:#0f172a;min-height:92px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center!important;text-align-last:center!important;word-spacing:normal!important;letter-spacing:normal!important;white-space:normal!important;background:#fff;box-sizing:border-box}
 .mlbl span{display:block;text-align:center!important;text-align-last:center!important;margin:0;padding:0;width:100%}
 .mlbl b{font-weight:800;color:#0f172a}
-.tbox{border:2px solid #f59e0b;border-radius:16px;padding:22px 24px 18px;position:relative;margin-bottom:28px;background:#fff}
+.tbox{border:2px solid #f59e0b;border-radius:16px;padding:20px 22px 16px;position:relative;margin-bottom:24px;background:#fff}
 .badge{position:absolute;top:-13px;left:18px;font-size:11px;font-weight:800;padding:4px 16px;border-radius:18px;text-transform:uppercase;letter-spacing:.4px}
 .badge-gold{background:#f59e0b;color:#0f172a}
 .badge-org{background:#f97316;color:#fff}
-.bcols{display:grid;grid-template-columns:1fr 1fr;gap:9px 24px;font-size:12px;font-weight:600;color:#1e293b;margin-top:4px}
+.bcols{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;font-size:12px;font-weight:600;color:#1e293b;margin-top:4px}
 .bcols li{margin-left:16px;margin-bottom:3px}
-.ptitle{text-align:center;font-size:17px;font-weight:800;color:#0f172a;margin-bottom:14px;text-transform:uppercase;letter-spacing:.4px}
-table.dt{width:100%;border-collapse:collapse;margin-bottom:10px;font-size:10.5px}
-table.dt th{background:#fef3c7;color:#0f172a;font-weight:800;padding:7px 8px;border:1px solid #fde68a;text-align:center}
-table.dt td{padding:6px 8px;border:1px solid #fde68a;color:#1e293b;font-weight:600}
+.ptitle{text-align:center;font-size:16px;font-weight:800;color:#0f172a;margin-bottom:12px;text-transform:uppercase;letter-spacing:.4px}
+table.dt{width:100%;border-collapse:collapse;margin-bottom:8px;font-size:12px}
+table.dt th{background:#fef3c7;color:#0f172a;font-weight:700;padding:5.5px 7px;border:1px solid #fde68a;text-align:center;font-size:12px;line-height:1.25}
+table.dt td{padding:4px 7px;border:1px solid #fde68a;color:#1e293b;font-weight:400;font-size:12px;line-height:1.28}
 table.dt tr:nth-child(even) td{background:#fffdf5}
 .tc{text-align:center}
-.fb{font-weight:800}
-.acard{border:2px solid #f59e0b;border-radius:14px;padding:14px 18px;font-size:10.5px;line-height:1.55;color:#1e293b;background:#fff;margin-top:12px;text-align:justify}
+.fb{font-weight:700}
+.acard{border:2px solid #f59e0b;border-radius:14px;padding:12px 16px;font-size:12px;line-height:1.48;color:#1e293b;background:#fff;margin-top:10px;text-align:justify}
 .acard ul{margin-left:16px}
 .acard li{margin-bottom:4px}
 .chartbox{border:1px solid #e2e8f0;border-radius:12px;padding:22px;margin-bottom:18px;background:#fff}
@@ -6553,7 +6588,7 @@ table.dt tr:nth-child(even) td{background:#fffdf5}
 .cfill{height:100%;border-radius:6px;display:flex;align-items:center;justify-content:flex-end;padding-right:10px;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;transition:width .3s}
 .cnum-in{font-size:12px;font-weight:800;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.3)}
 .cnum-out{font-size:12px;font-weight:800;color:#334155;margin-left:10px}
-.qsection-box{border:2px solid #f59e0b;border-radius:16px;background:#fffdf6;padding:10px 12px 14px;margin-bottom:22px;box-sizing:border-box}
+.qsection-box{border:2px solid #f59e0b;border-radius:16px;background:#fffdf6;padding:9px 12px 12px;margin-bottom:16px;box-sizing:border-box}
 .qsection-hdr{background:#f59e0b;color:#0f172a;font-weight:800;font-size:12px;text-transform:uppercase;padding:8px 16px;border-radius:13px 13px 0 0;text-align:center;margin:-10px -12px 14px -12px;letter-spacing:.3px}
 .qrow-4{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-bottom:16px}
 .qrow-3{display:flex;justify-content:center;gap:9px}
