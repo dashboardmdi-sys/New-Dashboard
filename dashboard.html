@@ -3931,6 +3931,20 @@ function generateMdiPdfReport(evalMetrics) {
   const pctRelevance = evalM.relevance != null ? evalM.relevance : 100;
   const pctPractical = evalM.practical != null ? evalM.practical : 100;
 
+  const renderCircleRing = (pct) => {
+    const val = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    const r = 42;
+    const circ = +(2 * Math.PI * r).toFixed(2);
+    const offset = +(circ * (1 - val / 100)).toFixed(2);
+    return `<div class="circle-ring">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle cx="50" cy="50" r="${r}" fill="#fff" stroke="#f1f5f9" stroke-width="10"/>
+        ${val > 0 ? `<circle cx="50" cy="50" r="${r}" fill="none" stroke="#f59e0b" stroke-width="10" stroke-dasharray="${circ}" stroke-dashoffset="${offset}" stroke-linecap="${val < 100 ? 'round' : 'butt'}"/>` : ''}
+      </svg>
+      <div class="circle-ring-val">${val}%</div>
+    </div>`;
+  };
+
   const rawList = Array.isArray(PARTICIPANTS_STAGE1) && PARTICIPANTS_STAGE1.length > 0 ? PARTICIPANTS_STAGE1 : [];
   
   const participants = rawList.length > 0 ? rawList.map((p, idx) => {
@@ -4348,19 +4362,28 @@ function generateMdiPdfReport(evalMetrics) {
     .metric-card {
       text-align: center;
     }
-    .circle-val {
+    .circle-ring {
+      position: relative;
       width: 104px;
       height: 104px;
-      border-radius: 50%;
-      border: 11px solid #f59e0b;
+      margin: 0 auto 12px;
       display: flex;
       align-items: center;
       justify-content: center;
-      margin: 0 auto 12px;
-      font-size: 22px;
+    }
+    .circle-ring svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+    }
+    .circle-ring-val {
+      position: relative;
+      z-index: 1;
+      font-size: 21px;
       font-weight: 800;
       color: #0f172a;
-      background: #fff;
     }
     .metric-lbl-card {
       border: 2.5px solid #f59e0b;
@@ -4558,19 +4581,19 @@ function generateMdiPdfReport(evalMetrics) {
 
       <div class="metrics-grid">
         <div class="metric-card">
-          <div class="circle-val">${pctBenefit}%</div>
+          ${renderCircleRing(pctBenefit)}
           <div class="metric-lbl-card"><span>Peserta merasa program ini <b>Bermanfaat</b></span></div>
         </div>
         <div class="metric-card">
-          <div class="circle-val">${pctEnjoyment}%</div>
+          ${renderCircleRing(pctEnjoyment)}
           <div class="metric-lbl-card"><span>Peserta merasa <b>senang</b> mengikuti program ini</span></div>
         </div>
         <div class="metric-card">
-          <div class="circle-val">${pctRelevance}%</div>
+          ${renderCircleRing(pctRelevance)}
           <div class="metric-lbl-card"><span>Peserta merasa materi pelatihan <b>relevan</b> dengan kebutuhan mereka</span></div>
         </div>
         <div class="metric-card">
-          <div class="circle-val">${pctPractical}%</div>
+          ${renderCircleRing(pctPractical)}
           <div class="metric-lbl-card"><span>Peserta merasa materi yang disampaikan <b>praktikal dan aplikatif</b></span></div>
         </div>
       </div>

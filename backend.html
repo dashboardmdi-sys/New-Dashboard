@@ -3186,6 +3186,152 @@ function detectEvalTrainerColumns(rawHeaders, trainerNames) {
   return results;
 }
 
+// Mirrors index.html's parseEvaluationSheet() so Export PDF uses the exact same
+// KPI calculations (pct54 top-two-box %) and topic extraction as Tab Evaluasi Front End.
+function parseEvaluationSheetData(rows, ratingScale = 5) {
+  if (!rows || rows.length < 2) return null;
+  const headers = rows[0].map(h => (h || "").trim().toLowerCase());
+  const ratingMax = Math.max(2, Math.round(Number(ratingScale) || 5));
+
+  const toNum = (val) => {
+    if (val === "" || val == null) return 0;
+    const str = String(val).trim();
+    const direct = parseFloat(str.replace(",", "."));
+    if (!isNaN(direct) && direct >= 1 && direct <= ratingMax) return direct;
+    const match = str.match(/^(\d+)/);
+    if (match) {
+      const num = parseFloat(match[1]);
+      if (num >= 1 && num <= ratingMax) return num;
+    }
+    const v = str.toLowerCase();
+    if (v.includes('sangat baik') || v.includes('sangat bermanfaat') || v.includes('sangat setuju') || v.includes('sangat relevan') || v.includes('sangat senang') || v.includes('excellent')) return ratingMax;
+    if (v.includes('sangat kurang') || v.includes('sangat buruk') || v.includes('tidak sama sekali')) return 1;
+    if (v.includes('kurang') || v.includes('buruk') || v.includes('tidak')) return Math.max(1, Math.round(ratingMax * 0.4));
+    if (v.includes('baik') || v.includes('bermanfaat') || v.includes('setuju') || v.includes('relevan') || v.includes('senang') || v.includes('good')) return Math.max(1, Math.round(ratingMax * 0.8));
+    if (v.includes('cukup') || v.includes('sedang') || v.includes('biasa') || v.includes('mungkin')) return Math.max(1, Math.round((ratingMax + 1) / 2));
+    return 0;
+  };
+
+  const findCol = (keywords, excludes = []) => {
+    for (let i = 0; i < headers.length; i++) {
+      if (keywords.every(k => headers[i].includes(k)) && excludes.every(x => !headers[i].includes(x))) return i;
+    }
+    return -1;
+  };
+
+  const hasTimestamp = headers[0].includes('timestamp') || headers[0].includes('waktu') || headers[0] === '';
+  const off = hasTimestamp ? 0 : -1;
+  const fb = (v, def) => v !== -1 ? v : (def >= 0 && def < headers.length ? def : -1);
+  const isNumericColumn = (colIdx) => {
+    if (colIdx === -1) return false;
+    let checked = 0, numeric = 0;
+    for (let i = 1; i < rows.length && checked < 20; i++) {
+      const raw = rows[i][colIdx];
+      if (raw === "" || raw == null) continue;
+      checked++;
+      if (typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "" && !isNaN(Number(raw.trim())))) numeric++;
+    }
+    return checked > 0 && numeric === checked;
+  };
+  const fbText = (v, def) => v !== -1 ? v : (def >= 0 && def < headers.length && !isNumericColumn(def) ? def : -1);
+
+  const colMap = {
+    benefit: fb(
+      findCol(['manfaat'], ['topik', 'penilaian', 'trainer', 'kesan']) !== -1
+        ? findCol(['manfaat'], ['topik', 'penilaian', 'trainer', 'kesan'])
+        : headers.findIndex(h => h.includes("benefit") || h.includes("bermanfaat")),
+      1 + off),
+    enjoyment: fb(
+      findCol(['senang']) !== -1
+        ? findCol(['senang'])
+        : headers.findIndex(h => h.includes("enjoy") || h.includes("menikmati") || h.includes("pengalaman") || h.includes("experience")),
+      2 + off),
+    relevance: fb(
+      findCol(['materi yang diberikan']) !== -1
+        ? findCol(['materi yang diberikan'])
+        : headers.findIndex(h => h.includes("relevan") || h.includes("relevance") || h.includes("sesuai") || h.includes("daily work")),
+      3 + off),
+    practical: fb(
+      headers.findIndex(h => h.includes("praktikal") || h.includes("aplikatif")),
+      4 + off),
+    topics: fbText(
+      findCol(['topik bahasan']) !== -1
+        ? findCol(['topik bahasan'])
+        : headers.findIndex(h => h.includes("topik") && (h.includes("manfaat") || h.includes("bermanfaat") || h.includes("valuable") || h.includes("disukai") || h.includes("landed"))),
+      10 + off),
+    nextTopics: fbText(
+      findCol(['harapkan']) !== -1
+        ? findCol(['harapkan'])
+        : (findCol(['selanjutnya']) !== -1
+          ? findCol(['selanjutnya'])
+          : headers.findIndex(h => (h.includes("selanjutnya") || h.includes("next") || h.includes("lanjutan") || h.includes("usulan") || h.includes("request")) && (h.includes("topik") || h.includes("materi") || h.includes("pelatihan")))),
+      11 + off),
+    comments: fbText(
+      findCol(['kesan dan pesan']) !== -1
+        ? findCol(['kesan dan pesan'])
+        : headers.findIndex(h => h.includes("komentar") || h.includes("saran") || h.includes("masukan") || h.includes("testimoni") || h.includes("words") || h.includes("pendapat")),
+      12 + off)
+  };
+
+  const extractPct54 = (colIdx) => {
+    if (colIdx === -1) return null;
+    const vals = [];
+    for (let i = 1; i < rows.length; i++) {
+      const val = toNum(rows[i][colIdx]);
+      if (val > 0) vals.push(val);
+    }
+    if (!vals.length) return null;
+    const topCount = vals.filter(v => v >= ratingMax - 1).length;
+    return {
+      pct54: Math.round((topCount / vals.length) * 100),
+      total: vals.length
+    };
+  };
+
+  const bStats = extractPct54(colMap.benefit);
+  const eStats = extractPct54(colMap.enjoyment);
+  const rStats = extractPct54(colMap.relevance);
+  const pStats = extractPct54(colMap.practical);
+
+  const extractChips = (colIdx) => {
+    if (colIdx === -1) return [];
+    const counts = {};
+    for (let i = 1; i < rows.length; i++) {
+      const val = String(rows[i][colIdx] || "").trim();
+      if (!val) continue;
+      const parts = val.split(/[;,]/);
+      for (const p of parts) {
+        const chip = p.trim().replace(/^["']|["']$/g, '');
+        if (!chip || chip.length < 2 || chip === '-') continue;
+        const clean = chip.charAt(0).toUpperCase() + chip.slice(1);
+        counts[clean] = (counts[clean] || 0) + 1;
+      }
+    }
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([text]) => text);
+  };
+
+  const comments = [];
+  if (colMap.comments !== -1) {
+    for (let i = 1; i < rows.length; i++) {
+      const text = String(rows[i][colMap.comments] || "").trim();
+      if (text && text.length > 5 && text !== '-') comments.push(text);
+    }
+  }
+
+  return {
+    total: bStats ? bStats.total : Math.max(0, rows.length - 1),
+    benefitPct: bStats ? bStats.pct54 : 0,
+    enjoymentPct: eStats ? eStats.pct54 : 0,
+    relevancePct: rStats ? rStats.pct54 : 0,
+    practicalPct: pStats ? pStats.pct54 : 0,
+    valuableTopics: extractChips(colMap.topics),
+    nextTopics: extractChips(colMap.nextTopics),
+    comments
+  };
+}
+
 $("cfgEvalTestBtn").addEventListener("click", async()=>{
   const box=$("cfgEvalTestResult"); box.classList.add("show");
   const id=extractSheetId($("cfgEvalSheetId").value);
@@ -5048,7 +5194,18 @@ function prefillPdfConfig() {
       }
     }
 
-    // Prefill from AI summary if available
+    const trainingChanged = window._lastPdfPrefillTrainingId !== currentTrainingId;
+    window._lastPdfPrefillTrainingId = currentTrainingId;
+    if (trainingChanged) {
+      if (pctBenEl) pctBenEl.value = '';
+      if (pctEnjEl) pctEnjEl.value = '';
+      if (pctRelEl) pctRelEl.value = '';
+      if (pctPracEl) pctPracEl.value = '';
+      if (topicsUsefulEl) topicsUsefulEl.value = '';
+      if (topicsFutureEl) topicsFutureEl.value = '';
+    }
+
+    // Prefill from AI summary if available (prioritas utama seperti Tab Evaluasi Front End)
     if (t && t.aiSummary) {
       if (t.aiSummary.topikBermanfaat && topicsUsefulEl && !topicsUsefulEl.value.trim()) {
         topicsUsefulEl.value = t.aiSummary.topikBermanfaat;
@@ -5056,13 +5213,6 @@ function prefillPdfConfig() {
       if (t.aiSummary.topikSelanjutnya && topicsFutureEl && !topicsFutureEl.value.trim()) {
         topicsFutureEl.value = t.aiSummary.topikSelanjutnya;
       }
-    }
-
-    if (topicsUsefulEl && !topicsUsefulEl.value.trim()) {
-      topicsUsefulEl.value = 'Problem solving, Gaya kepribadian, Change management, Effective communication, Managing performance team, Coaching, Leadership, Wewenang';
-    }
-    if (topicsFutureEl && !topicsFutureEl.value.trim()) {
-      topicsFutureEl.value = 'Problem solving, How to be a success leader, Delegasi, Management risk, Management conflict, Supply chain, Time management, Emotional management';
     }
 
     const objMindsetEl = document.getElementById('pdfCfgObjectiveMindset');
@@ -5180,9 +5330,10 @@ function prefillPdfConfig() {
     // General quotes: leave empty if user hasn't typed anything yet
     // (don't auto-fill defaults — user should enter actual participant messages)
 
-    // Prefill Evaluation metrics from Tab Evaluasi
-    const evalSheetId = (t && t.evalSheetId) || (document.getElementById('cfgEvalSheetId')||{}).value || (t && t.sheetId);
-    const evalCsvUrl = (t && t.evalCsvUrl) || (document.getElementById('cfgEvalCsvUrl')||{}).value;
+    // Prefill Evaluation metrics from Tab Evaluasi (sama persis dengan Tab Evaluasi Front End)
+    const rawEvalSheetId = (t && t.evalSheetId) || (document.getElementById('cfgEvalSheetId')||{}).value || (t && t.sheetId) || '';
+    const evalSheetId = extractSheetId(rawEvalSheetId) || rawEvalSheetId;
+    const evalCsvUrl = (t && t.evalCsvUrl) || (document.getElementById('cfgEvalCsvUrl')||{}).value || '';
     const evalSheetName = (t && t.evalSheetName) || (document.getElementById('cfgEvalSheetName')||{}).value || 'Sheet2';
     const evalRange = (t && t.evalDataRange) || (document.getElementById('cfgEvalDataRange')||{}).value || '';
     const ratingScale = (t && t.ratingScale) || (document.getElementById('cfgEvalRatingScale')||{}).value || 5;
@@ -5198,7 +5349,7 @@ function prefillPdfConfig() {
             if (pctEnjEl) pctEnjEl.value = evalRes.enjoymentPct;
             if (pctRelEl) pctRelEl.value = evalRes.relevancePct;
             if (pctPracEl) pctPracEl.value = evalRes.practicalPct;
-            if (badge) badge.textContent = `✓ Data Terhubung (${evalRes.total} Responden)`;
+            if (badge) badge.textContent = `✓ Data Evaluasi (${evalRes.total} Responden)`;
             if (topicsUsefulEl && (!t || !t.aiSummary || !t.aiSummary.topikBermanfaat) && evalRes.valuableTopics.length > 0) {
               topicsUsefulEl.value = evalRes.valuableTopics.slice(0, 8).join(', ');
             }
@@ -5277,6 +5428,12 @@ function prefillPdfConfig() {
       if (pctEnjEl && !pctEnjEl.value) pctEnjEl.value = 100;
       if (pctRelEl && !pctRelEl.value) pctRelEl.value = 100;
       if (pctPracEl && !pctPracEl.value) pctPracEl.value = 100;
+      if (topicsUsefulEl && !topicsUsefulEl.value.trim()) {
+        topicsUsefulEl.value = 'Problem solving, Gaya kepribadian, Change management, Effective communication, Managing performance team, Coaching, Leadership, Wewenang';
+      }
+      if (topicsFutureEl && !topicsFutureEl.value.trim()) {
+        topicsFutureEl.value = 'Problem solving, How to be a success leader, Delegasi, Management risk, Management conflict, Supply chain, Time management, Emotional management';
+      }
     }
 
     const hasWewenang = !!(t && t.wewenangEnabled && (t.wewenangSheetId || t.wewenangCsvUrl || t.sheetId || (document.getElementById('cfgWewenangSheetId')||{}).value));
@@ -5617,7 +5774,8 @@ async function runExportPdf() {
     let pctRelevance = parseInt((document.getElementById('pdfCfgPctRelevance') || {}).value, 10);
     let pctPractical = parseInt((document.getElementById('pdfCfgPctPractical') || {}).value, 10);
 
-    const evalSheetId = (t && t.evalSheetId) || (document.getElementById('cfgEvalSheetId')||{}).value || (t && t.sheetId);
+    const rawEvalSheetId = (t && t.evalSheetId) || (document.getElementById('cfgEvalSheetId')||{}).value || (t && t.sheetId) || '';
+    const evalSheetId = extractSheetId(rawEvalSheetId) || rawEvalSheetId;
     const evalCsvUrl = (t && t.evalCsvUrl) || (document.getElementById('cfgEvalCsvUrl')||{}).value;
     const evalSheetName = (t && t.evalSheetName) || (document.getElementById('cfgEvalSheetName')||{}).value || 'Sheet2';
     const evalRange = (t && t.evalDataRange) || (document.getElementById('cfgEvalDataRange')||{}).value || '';
@@ -5763,6 +5921,20 @@ function generateMdiPdfReportBackend(cfg) {
   const pctEnjoyment = (evalMetrics && evalMetrics.enjoyment != null) ? evalMetrics.enjoyment : 100;
   const pctRelevance = (evalMetrics && evalMetrics.relevance != null) ? evalMetrics.relevance : 100;
   const pctPractical = (evalMetrics && evalMetrics.practical != null) ? evalMetrics.practical : 100;
+
+  const renderCircleRing = (pct) => {
+    const val = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    const r = 42;
+    const circ = +(2 * Math.PI * r).toFixed(2);
+    const offset = +(circ * (1 - val / 100)).toFixed(2);
+    return `<div class="circle-ring">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle cx="50" cy="50" r="${r}" fill="#fff" stroke="#f1f5f9" stroke-width="10"/>
+        ${val > 0 ? `<circle cx="50" cy="50" r="${r}" fill="none" stroke="#f59e0b" stroke-width="10" stroke-dasharray="${circ}" stroke-dashoffset="${offset}" stroke-linecap="${val < 100 ? 'round' : 'butt'}"/>` : ''}
+      </svg>
+      <div class="circle-ring-val">${val}%</div>
+    </div>`;
+  };
 
   const tUseful = Array.isArray(topicsUseful) ? topicsUseful : [];
   const tFuture = Array.isArray(topicsFuture) ? topicsFuture : [];
@@ -6560,7 +6732,9 @@ html,body{font-family:Arial,Helvetica,sans-serif;font-size:12px;background:#f8fa
 .cv-title h1{font-size:21px;font-weight:800;color:#0f172a;margin:6px 0}
 .cv-title p{font-size:13px;font-weight:700;color:#475569}
 .mgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px}
-.circle{width:100px;height:100px;border-radius:50%;border:10px solid #f59e0b;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;font-size:22px;font-weight:800;color:#0f172a;background:#fff}
+.circle-ring{position:relative;width:104px;height:104px;margin:0 auto 10px;display:flex;align-items:center;justify-content:center}
+.circle-ring svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.circle-ring-val{position:relative;z-index:1;font-size:21px;font-weight:800;color:#0f172a}
 .mlbl{border:2.5px solid #f59e0b;border-radius:14px;padding:10px 8px;font-size:12px;font-weight:600;line-height:1.4;color:#0f172a;min-height:92px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center!important;text-align-last:center!important;word-spacing:normal!important;letter-spacing:normal!important;white-space:normal!important;background:#fff;box-sizing:border-box}
 .mlbl span{display:block;text-align:center!important;text-align-last:center!important;margin:0;padding:0;width:100%}
 .mlbl b{font-weight:800;color:#0f172a}
@@ -6620,19 +6794,19 @@ ${objectivesPageHtml}
     </div>
     <div class="mgrid">
       <div style="text-align:center">
-        <div class="circle">${pctBenefit}%</div>
+        ${renderCircleRing(pctBenefit)}
         <div class="mlbl"><span>Peserta merasa program ini <b>Bermanfaat</b></span></div>
       </div>
       <div style="text-align:center">
-        <div class="circle">${pctEnjoyment}%</div>
+        ${renderCircleRing(pctEnjoyment)}
         <div class="mlbl"><span>Peserta merasa <b>senang</b> mengikuti program ini</span></div>
       </div>
       <div style="text-align:center">
-        <div class="circle">${pctRelevance}%</div>
+        ${renderCircleRing(pctRelevance)}
         <div class="mlbl"><span>Peserta merasa materi pelatihan <b>relevan</b> dengan kebutuhan mereka</span></div>
       </div>
       <div style="text-align:center">
-        <div class="circle">${pctPractical}%</div>
+        ${renderCircleRing(pctPractical)}
         <div class="mlbl"><span>Peserta merasa materi yang disampaikan <b>praktikal dan aplikatif</b></span></div>
       </div>
     </div>
