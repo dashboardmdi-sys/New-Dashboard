@@ -7094,37 +7094,56 @@
         followUpPct: 0
       };
 
-      // Dynamically find all trainers — first try column headers, then fall back to config trainer names
+      // Helper untuk mencari kolom komentar/feedback spesifik milik seorang trainer
+      const fbKeywords = ['kesan', 'komentar', 'feedback', 'umpan balik', 'saran', 'masukan', 'tanggapan', 'pendapat', 'catatan'];
+      const findTrainerFbCol = (tName) => {
+        const full = (tName || '').trim().toLowerCase();
+        const first = full.split(/\s+/)[0];
+        if (!first) return -1;
+        // Prioritas 1: header mengandung nama lengkap + salah satu keyword feedback
+        let idx = headers.findIndex(h2 => h2.includes(full) && fbKeywords.some(kw => h2.includes(kw)));
+        if (idx !== -1) return idx;
+        // Prioritas 2: header mengandung nama depan (word-boundary/substring) + keyword feedback (bukan kolom pesan umum keseluruhan)
+        idx = headers.findIndex(h2 => h2.includes(first) && fbKeywords.some(kw => h2.includes(kw)));
+        if (idx !== -1) return idx;
+        // Prioritas 3: header mengandung nama trainer & bukan kolom rating/angka/nama peserta
+        idx = headers.findIndex(h2 => (h2.includes(full) || h2.includes(first)) && !h2.includes('penilaian') && !h2.includes('rating') && !h2.includes('skor') && !h2.includes('score') && !isNumericColumn(headers.indexOf(h2)));
+        return idx;
+      };
+
+      // Dynamically find all trainers — first try column headers, then supplement with CONFIG.trainerNames
       const trainerCols = [];
       headers.forEach((h, i) => {
         if (h.includes("penilaian") && h.includes("trainer") && !h.includes("keseluruhan")) {
           let name = "Trainer";
           const match = h.match(/trainer\s*[:\-]?\s*(.+)$/i);
-          if (match) name = match[1].trim().split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-
-          let fbIdx = -1;
-          const firstName = name.split(" ")[0].toLowerCase();
-          fbIdx = headers.findIndex(h2 => h2.includes("kesan") && (h2.includes(name.toLowerCase()) || h2.includes(firstName)));
-
+          if (match) {
+            const cleaned = match[1].replace(/\([^)]*\)|\[[^\]]*\]/g, '').trim();
+            if (cleaned) name = cleaned.split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+          }
+          const fbIdx = findTrainerFbCol(name);
           trainerCols.push({ name, scoreIdx: i, fbIdx });
         }
       });
 
-      // Fallback: if no trainer columns found by header pattern, try using trainer names from config
-      if (trainerCols.length === 0 && CONFIG.trainerNames) {
-        const namesList = CONFIG.trainerNames.split(/[,&]|\bdan\b/i).map(s => s.trim()).filter(Boolean);
+      // Selalu cek juga setiap nama dari CONFIG.trainerNames yang belum terdeteksi di atas
+      if (CONFIG.trainerNames) {
+        const namesList = CONFIG.trainerNames.split(/[,&/|]|\bdan\b/i).map(s => s.trim()).filter(Boolean);
         namesList.forEach(tName => {
-          const key = tName.toLowerCase().split(' ')[0];
           const fullNameLower = tName.trim().toLowerCase();
-          // Tier 1: "Penilaian Trainer: <Nama>" style header.
-          let scoreIdx = findCol(['penilaian', key]);
-          // Tier 2/3: some forms label the rating column with just the trainer's
-          // name (full name, then first name), no "Penilaian" prefix at all —
-          // exclude anything that looks like the feedback/name/timestamp columns.
-          if (scoreIdx === -1) scoreIdx = findCol([fullNameLower], ['kesan', 'saran', 'pesan', 'nama', 'timestamp']);
-          if (scoreIdx === -1) scoreIdx = findCol([key], ['kesan', 'saran', 'pesan', 'nama', 'timestamp']);
-          const fbIdx = findCol(['kesan', key], ['pesan']);
-          if (scoreIdx !== -1) {
+          const key = fullNameLower.split(/\s+/)[0];
+          const already = trainerCols.some(tc => {
+            const tcL = tc.name.toLowerCase();
+            return tcL === fullNameLower || tcL.includes(key) || fullNameLower.includes(tcL.split(/\s+/)[0]);
+          });
+          if (already) return;
+
+          let scoreIdx = findCol(['penilaian', fullNameLower]);
+          if (scoreIdx === -1) scoreIdx = findCol(['penilaian', key]);
+          if (scoreIdx === -1) scoreIdx = findCol([fullNameLower], [...fbKeywords, 'pesan', 'nama', 'timestamp']);
+          if (scoreIdx === -1) scoreIdx = findCol([key], [...fbKeywords, 'pesan', 'nama', 'timestamp']);
+          const fbIdx = findTrainerFbCol(tName);
+          if (scoreIdx !== -1 || fbIdx !== -1) {
             trainerCols.push({ name: tName, scoreIdx, fbIdx });
           }
         });
@@ -7173,25 +7192,31 @@
       const fbStopWords = new Set(['baik', 'seru', 'kocak', 'komunikatif', 'bagus', 'oke', 'ok', 'good', 'nice', 'mantap', 'keren', 'hebat', 'informatif', 'menarik', 'edukatif', 'atraktif', 'santai', 'lucu']);
       const filterFeedback = (list) => list.filter(tx => {
         const clean = tx.trim().toLowerCase();
-        if (clean.length < 12) return false;
+        if (clean.length < 4) return false;
         if (fbStopWords.has(clean)) return false;
-        if (/^[1-5]$/.test(clean)) return false;
+        if (/^[0-9.,]+$/.test(clean)) return false;
         return true;
-      }).slice(0, 5);
+      }).slice(0, 7);
 
       trainerCols.forEach(tc => {
-        const tStats = extractRatings(tc.scoreIdx);
+        const tStats = tc.scoreIdx !== -1 ? extractRatings(tc.scoreIdx) : null;
         const rawFb = [];
         if (tc.fbIdx !== -1) {
           for (let i = 1; i < rows.length; i++) {
             const text = String(rows[i][tc.fbIdx] || "").trim();
-            if (text && text !== "-" && text.length > 2 && isNaN(parseFloat(text))) {
+            if (text && text !== "-" && text !== "—" && text.toLowerCase() !== "none" && text.toLowerCase() !== "tidak ada" && text.length > 2 && isNaN(Number(text))) {
               rawFb.push(text);
             }
           }
         }
-        if (tStats) {
-          results.trainers.push({ name: tc.name, avg: tStats.avg, pctTop: Math.round(tStats.pctTop), countTop: tStats.countTop, feedback: filterFeedback(rawFb) });
+        if (tStats || rawFb.length > 0) {
+          results.trainers.push({
+            name: tc.name,
+            avg: tStats ? tStats.avg : 0,
+            pctTop: tStats ? Math.round(tStats.pctTop) : 0,
+            countTop: tStats ? tStats.countTop : 0,
+            feedback: filterFeedback(rawFb)
+          });
         }
       });
 
@@ -7476,10 +7501,15 @@
         let trainers = [];
 
         // Strictly match the number of trainer cards with the names filled in backend CONFIG.trainerNames
-        const cfgTrainerNamesList = (CONFIG.trainerNames || "").split(/[,&]|\bdan\b/i).map(s => s.trim()).filter(Boolean);
+        const cfgTrainerNamesList = (CONFIG.trainerNames || "").split(/[,&/|]|\bdan\b/i).map(s => s.trim()).filter(Boolean);
         if (cfgTrainerNamesList.length > 0) {
           trainers = cfgTrainerNamesList.map((n, idx) => {
-            const tData = rawSheetTrainers[idx] || {};
+            const nl = n.toLowerCase();
+            const nFirst = nl.split(/\s+/)[0];
+            const tData = rawSheetTrainers.find(rt => {
+              const rtl = (rt.name || '').trim().toLowerCase();
+              return rtl === nl || (nFirst && rtl.includes(nFirst)) || (rtl && nl.includes(rtl.split(/\s+/)[0]));
+            }) || rawSheetTrainers[idx] || {};
             return {
               ...tData,
               name: n,
