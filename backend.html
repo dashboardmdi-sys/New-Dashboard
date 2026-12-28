@@ -3301,7 +3301,7 @@ function parseEvaluationSheetData(rows, ratingScale = 5) {
     comments: fbText(
       findCol(['kesan dan pesan']) !== -1
         ? findCol(['kesan dan pesan'])
-        : headers.findIndex(h => (h.includes("komentar") || h.includes("saran") || h.includes("masukan") || h.includes("testimoni") || h.includes("words") || h.includes("pendapat") || h.includes("additional comment") || h.includes("overall feedback")) && !h.includes("trainer")),
+        : headers.findIndex(h => (h.includes("komentar") || h.includes("saran") || h.includes("masukan") || h.includes("testimoni") || h.includes("words") || h.includes("pendapat") || h.includes("feedback") || h.includes("suggestion") || h.includes("comment")) && !h.includes("trainer")),
       12 + off)
   };
 
@@ -5429,8 +5429,9 @@ function prefillPdfConfig() {
               // 2. Ekstrak komentar umum untuk PESAN DAN KESAN
               let genCol = rawH.findIndex(h => {
                 const hl = (h || '').toLowerCase();
-                return (hl.includes('pesan') || hl.includes('saran') || hl.includes('komentar') || hl.includes('masukan')) &&
-                  !trNames.some(tn => hl.includes(tn.toLowerCase()));
+                return (hl.includes('pesan') || hl.includes('saran') || hl.includes('komentar') || hl.includes('masukan') || hl.includes('feedback') || hl.includes('suggestion') || hl.includes('comment')) &&
+                  !hl.includes('trainer') &&
+                  !trNames.some(tn => hl.includes(tn.toLowerCase()) || hl.includes(tn.toLowerCase().split(/\s+/)[0]));
               });
               if (genCol !== -1) {
                 const genComms = [];

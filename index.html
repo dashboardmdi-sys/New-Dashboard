@@ -7075,7 +7075,7 @@
         comments: fbText(
           findCol(['kesan dan pesan']) !== -1
             ? findCol(['kesan dan pesan'])
-            : headers.findIndex(h => (h.includes("komentar") || h.includes("saran") || h.includes("masukan") || h.includes("testimoni") || h.includes("words") || h.includes("pendapat") || h.includes("additional comment") || h.includes("overall feedback")) && !h.includes("trainer")),
+            : headers.findIndex(h => (h.includes("komentar") || h.includes("saran") || h.includes("masukan") || h.includes("testimoni") || h.includes("words") || h.includes("pendapat") || h.includes("feedback") || h.includes("suggestion") || h.includes("comment")) && !h.includes("trainer")),
           12 + off),
         followUp: headers.findIndex(h => h.includes("ingin") || h.includes("lanjut") || h.includes("follow"))
       };
