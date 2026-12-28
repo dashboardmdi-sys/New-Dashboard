@@ -3131,36 +3131,44 @@ $("cfgEvalSaveBtn").addEventListener("click",()=>{
 // to — instead of that matching happening silently on the dashboard with no visibility.
 function detectEvalTrainerColumns(rawHeaders, trainerNames) {
   const headers = rawHeaders.map(h => (h || "").trim().toLowerCase());
-  const fbKeywords = ["kesan", "komentar", "feedback", "umpan balik", "saran", "masukan", "tanggapan", "pendapat", "catatan"];
+  const fbKeywords = ["kesan", "komentar", "comment", "feedback", "umpan balik", "saran", "masukan", "tanggapan", "pendapat", "catatan"];
   const findCol = (keywords, excludes = []) => {
     for (let i = 0; i < headers.length; i++) {
       if (keywords.every(k => headers[i].includes(k)) && excludes.every(x => !headers[i].includes(x))) return i;
     }
     return -1;
   };
-  const findFbColForTrainer = (tName) => {
+  const findFbColForTrainer = (tName, scoreIdx = -1) => {
     const full = (tName || "").trim().toLowerCase();
     const first = full.split(/\s+/)[0];
-    if (!first) return -1;
-    let idx = headers.findIndex(h2 => h2.includes(full) && fbKeywords.some(kw => h2.includes(kw)));
-    if (idx !== -1) return idx;
-    idx = headers.findIndex(h2 => h2.includes(first) && fbKeywords.some(kw => h2.includes(kw)));
-    if (idx !== -1) return idx;
-    return headers.findIndex(h2 => (h2.includes(full) || h2.includes(first)) && !h2.includes("penilaian") && !h2.includes("rating") && !h2.includes("skor") && !h2.includes("score"));
+    if (first) {
+      let idx = headers.findIndex(h2 => h2.includes(full) && fbKeywords.some(kw => h2.includes(kw)));
+      if (idx !== -1) return idx;
+      idx = headers.findIndex(h2 => h2.includes(first) && fbKeywords.some(kw => h2.includes(kw)));
+      if (idx !== -1) return idx;
+      idx = headers.findIndex(h2 => (h2.includes(full) || h2.includes(first)) && !h2.includes("penilaian") && !h2.includes("rate") && !h2.includes("rating") && !h2.includes("skor") && !h2.includes("score"));
+      if (idx !== -1) return idx;
+    }
+    if (scoreIdx !== -1 && scoreIdx + 1 < headers.length) {
+      const nextH = headers[scoreIdx + 1];
+      if (fbKeywords.some(kw => nextH.includes(kw))) return scoreIdx + 1;
+    }
+    return headers.findIndex(h2 => h2.includes("trainer") && fbKeywords.some(kw => h2.includes(kw)));
   };
 
   const results = [];
 
-  // Primary: auto-detect from column headers shaped like "Penilaian Trainer: <Name>"
+  // Primary: auto-detect from column headers shaped like "Penilaian Trainer: <Name>" or "How would you rate the trainer: <Name>?"
   headers.forEach((h, i) => {
-    if (h.includes("penilaian") && h.includes("trainer") && !h.includes("keseluruhan")) {
+    const isRatingHeader = (h.includes("penilaian") || h.includes("rate") || h.includes("rating")) && h.includes("trainer") && !h.includes("keseluruhan") && !h.includes("overall");
+    if (isRatingHeader && !fbKeywords.some(kw => h.includes(kw))) {
       let name = "Trainer";
       const match = h.match(/trainer\s*[:\-]?\s*(.+)$/i);
       if (match) {
-        const cleaned = match[1].replace(/\([^)]*\)|\[[^\]]*\]/g, "").trim();
+        const cleaned = match[1].replace(/[?]+$/g, "").replace(/\([^)]*\)|\[[^\]]*\]/g, "").trim();
         if (cleaned) name = cleaned.split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
       }
-      const fbIdx = findFbColForTrainer(name);
+      const fbIdx = findFbColForTrainer(name, i);
       results.push({ name, source: "otomatis dari judul kolom", scoreHeader: rawHeaders[i], fbHeader: fbIdx !== -1 ? rawHeaders[fbIdx] : null, matched: true });
     }
   });
@@ -3176,9 +3184,9 @@ function detectEvalTrainerColumns(rawHeaders, trainerNames) {
       return rl === fullNameLower || rl.includes(key) || fullNameLower.includes(rl.split(/\s+/)[0]);
     });
     if (existing) {
-      // Pastikan fbHeader juga terisi jika sebelumnya belum ketemu dengan nama panjang
       if (!existing.fbHeader) {
-        const fbIdx = findFbColForTrainer(trimmed);
+        const sIdx = rawHeaders.indexOf(existing.scoreHeader);
+        const fbIdx = findFbColForTrainer(trimmed, sIdx);
         if (fbIdx !== -1) existing.fbHeader = rawHeaders[fbIdx];
       }
       return;
@@ -3186,6 +3194,8 @@ function detectEvalTrainerColumns(rawHeaders, trainerNames) {
 
     let scoreIdx = findCol(["penilaian", fullNameLower]);
     if (scoreIdx === -1) scoreIdx = findCol(["penilaian", key]);
+    if (scoreIdx === -1) scoreIdx = findCol(["rate", fullNameLower]);
+    if (scoreIdx === -1) scoreIdx = findCol(["rate", key]);
     let source = "dari Daftar Trainer Evaluasi";
     if (scoreIdx === -1) {
       scoreIdx = findCol([fullNameLower], [...fbKeywords, "pesan", "nama", "timestamp"]);
@@ -3195,7 +3205,7 @@ function detectEvalTrainerColumns(rawHeaders, trainerNames) {
       scoreIdx = findCol([key], [...fbKeywords, "pesan", "nama", "timestamp"]);
       if (scoreIdx !== -1) source = "dari Daftar Trainer Evaluasi (kolom nama polos)";
     }
-    const fbIdx = findFbColForTrainer(trimmed);
+    const fbIdx = findFbColForTrainer(trimmed, scoreIdx);
     results.push({
       name: trimmed,
       source,
@@ -3259,9 +3269,9 @@ function parseEvaluationSheetData(rows, ratingScale = 5) {
 
   const colMap = {
     benefit: fb(
-      findCol(['manfaat'], ['topik', 'penilaian', 'trainer', 'kesan']) !== -1
-        ? findCol(['manfaat'], ['topik', 'penilaian', 'trainer', 'kesan'])
-        : headers.findIndex(h => h.includes("benefit") || h.includes("bermanfaat")),
+      findCol(['manfaat'], ['topik', 'topic', 'penilaian', 'trainer', 'kesan']) !== -1
+        ? findCol(['manfaat'], ['topik', 'topic', 'penilaian', 'trainer', 'kesan'])
+        : headers.findIndex(h => (h.includes("benefit") || h.includes("beneficial") || h.includes("bermanfaat")) && !h.includes("topic")),
       1 + off),
     enjoyment: fb(
       findCol(['senang']) !== -1
@@ -3271,27 +3281,27 @@ function parseEvaluationSheetData(rows, ratingScale = 5) {
     relevance: fb(
       findCol(['materi yang diberikan']) !== -1
         ? findCol(['materi yang diberikan'])
-        : headers.findIndex(h => h.includes("relevan") || h.includes("relevance") || h.includes("sesuai") || h.includes("daily work")),
+        : headers.findIndex(h => h.includes("relevan") || h.includes("relevance") || h.includes("sesuai") || h.includes("daily work") || h.includes("materials provided") || (h.includes("rate") && h.includes("material"))),
       3 + off),
     practical: fb(
-      headers.findIndex(h => h.includes("praktikal") || h.includes("aplikatif")),
+      headers.findIndex(h => h.includes("praktikal") || h.includes("aplikatif") || h.includes("practical") || h.includes("applicable")),
       4 + off),
     topics: fbText(
       findCol(['topik bahasan']) !== -1
         ? findCol(['topik bahasan'])
-        : headers.findIndex(h => h.includes("topik") && (h.includes("manfaat") || h.includes("bermanfaat") || h.includes("valuable") || h.includes("disukai") || h.includes("landed"))),
+        : headers.findIndex(h => (h.includes("topik") || h.includes("topic")) && (h.includes("manfaat") || h.includes("bermanfaat") || h.includes("valuable") || h.includes("useful") || h.includes("disukai") || h.includes("landed"))),
       10 + off),
     nextTopics: fbText(
       findCol(['harapkan']) !== -1
         ? findCol(['harapkan'])
         : (findCol(['selanjutnya']) !== -1
           ? findCol(['selanjutnya'])
-          : headers.findIndex(h => (h.includes("selanjutnya") || h.includes("next") || h.includes("lanjutan") || h.includes("usulan") || h.includes("request")) && (h.includes("topik") || h.includes("materi") || h.includes("pelatihan")))),
+          : headers.findIndex(h => (h.includes("selanjutnya") || h.includes("next") || h.includes("lanjutan") || h.includes("usulan") || h.includes("request") || h.includes("would you") || h.includes("future")) && (h.includes("topik") || h.includes("topic") || h.includes("materi") || h.includes("pelatihan") || h.includes("training")) && !h.includes("rate") && !h.includes("rating") && !h.includes("provided"))),
       11 + off),
     comments: fbText(
       findCol(['kesan dan pesan']) !== -1
         ? findCol(['kesan dan pesan'])
-        : headers.findIndex(h => h.includes("komentar") || h.includes("saran") || h.includes("masukan") || h.includes("testimoni") || h.includes("words") || h.includes("pendapat")),
+        : headers.findIndex(h => (h.includes("komentar") || h.includes("saran") || h.includes("masukan") || h.includes("testimoni") || h.includes("words") || h.includes("pendapat") || h.includes("additional comment") || h.includes("overall feedback")) && !h.includes("trainer")),
       12 + off)
   };
 
